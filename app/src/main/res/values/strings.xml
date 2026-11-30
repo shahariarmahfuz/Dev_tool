@@ -1,0 +1,60 @@
+<resources>
+    <string name="app_name">DevKit</string>
+
+    <!-- Navigation & Workspace -->
+    <string name="cd_open_drawer">Open workspace menu</string>
+    <string name="cd_toggle_theme">Toggle dark mode</string>
+    <string name="workspace_title">DevKit</string>
+    <string name="workspace_subtitle">v1.0 · Local Workspace</string>
+    <string name="drawer_section_active">ACTIVE TOOLS</string>
+    <string name="drawer_section_upcoming">FUTURE SLOTS</string>
+    <string name="drawer_footer_offline">100% Client-Side · Offline Ready</string>
+    <string name="drawer_extensible_note">Modular tool registry ready. Register new tools in ToolRegistry.kt to expand this workspace.</string>
+    <string name="badge_active">ACTIVE</string>
+    <string name="badge_soon">PLANNED</string>
+
+    <!-- Tool Names -->
+    <string name="tool_html_previewer_name">HTML Previewer</string>
+    <string name="tool_html_previewer_desc">Live responsive viewport &amp; code tester</string>
+
+    <!-- Mode Switcher -->
+    <string name="mode_code">Code</string>
+    <string name="mode_split">Split</string>
+    <string name="mode_preview">Preview</string>
+
+    <!-- Code Editor Actions -->
+    <string name="action_paste">Paste</string>
+    <string name="action_upload">Upload .html</string>
+    <string name="action_sample">Sample</string>
+    <string name="action_clear">Clear</string>
+    <string name="action_wrap">Wrap</string>
+    <string name="editor_placeholder">Paste or write HTML, CSS, and JavaScript here…</string>
+    <string name="status_autosaved">Auto-saved</string>
+    <string name="status_pasted">Pasted from clipboard</string>
+    <string name="status_clipboard_empty">Clipboard is empty</string>
+    <string name="status_cleared">Editor cleared</string>
+    <string name="status_sample_loaded">Responsive sample loaded</string>
+    <string name="status_file_loaded">Loaded %1$s</string>
+    <string name="status_file_error">Could not read file</string>
+
+    <!-- Viewport Control Bar -->
+    <string name="preset_native">Native</string>
+    <string name="preset_phone">Phone</string>
+    <string name="preset_tablet">Tablet</string>
+    <string name="preset_pc">PC</string>
+    <string name="zoom_fit">Fit</string>
+    <string name="zoom_actual">100%</string>
+    <string name="label_width">W</string>
+    <string name="label_height">H</string>
+    <string name="label_px">px</string>
+    <string name="label_width_slider">Viewport Width</string>
+    <string name="cd_swap_orientation">Swap portrait and landscape orientation</string>
+    <string name="cd_refresh_preview">Reload HTML preview</string>
+    <string name="cd_toggle_controls">Expand or collapse viewport controls</string>
+    <string name="preview_empty_title">Empty HTML Document</string>
+    <string name="preview_empty_hint">Switch to Code to paste HTML, upload an .html file, or load the responsive sample.</string>
+    <string name="action_load_sample_cta">Load Responsive Sample</string>
+    <string name="preview_crashed_title">Preview Renderer Interrupted</string>
+    <string name="preview_crashed_hint">The browser engine ran low on memory or hit a heavy script. Tap below to reload cleanly.</string>
+    <string name="action_reload_preview">Reload Preview</string>
+</resources>

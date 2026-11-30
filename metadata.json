@@ -1,0 +1,6 @@
+{
+  "name": "DevKit",
+  "description": "Minimalist monochrome developer utility workspace featuring an HTML Previewer with an accurate multi-device responsive viewport resizer.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
