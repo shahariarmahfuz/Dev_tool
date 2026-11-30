@@ -1,5 +1,6 @@
 package com.example.tools.htmlpreviewer
 
+import android.net.Uri
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -9,9 +10,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.material3.VerticalDivider
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
-import com.example.R
 import com.example.ui.theme.DevKitTheme
 
 @Composable
@@ -20,11 +19,10 @@ fun HtmlPreviewerScreen(
     isDarkTheme: Boolean,
     supportsSplit: Boolean,
     onHtmlChange: (String) -> Unit,
-    onPaste: (String?, String, String) -> Unit,
-    onClear: (String) -> Unit,
-    onLoadSample: (String) -> Unit,
-    onImportFile: (String, String, String) -> Unit,
-    onFileError: (String) -> Unit,
+    onPasteClipboard: () -> Unit,
+    onClear: () -> Unit,
+    onLoadSample: () -> Unit,
+    onImportUri: (Uri) -> Unit,
     onSelectPreset: (DevicePreset) -> Unit,
     onToggleOrientation: () -> Unit,
     onWidthTextChange: (String) -> Unit,
@@ -39,7 +37,6 @@ fun HtmlPreviewerScreen(
     modifier: Modifier = Modifier
 ) {
     val palette = DevKitTheme.palette
-    val sampleLoadedMsg = stringResource(R.string.status_sample_loaded)
     val effectiveMode = if (!supportsSplit && state.mode == WorkspaceMode.SPLIT) {
         WorkspaceMode.PREVIEW
     } else {
@@ -47,15 +44,15 @@ fun HtmlPreviewerScreen(
     }
 
     when (effectiveMode) {
+        // Lazy preview rendering: WebView is completely unmounted while editing in Code mode
         WorkspaceMode.CODE -> {
             CodeEditorView(
                 state = state,
                 onHtmlChange = onHtmlChange,
-                onPaste = onPaste,
+                onPasteClipboard = onPasteClipboard,
                 onClear = onClear,
                 onLoadSample = onLoadSample,
-                onImportFile = onImportFile,
-                onFileError = onFileError,
+                onImportUri = onImportUri,
                 modifier = modifier
             )
         }
@@ -64,6 +61,7 @@ fun HtmlPreviewerScreen(
             PreviewPane(
                 state = state,
                 isDarkTheme = isDarkTheme,
+                isSplitMode = false,
                 onSelectPreset = onSelectPreset,
                 onToggleOrientation = onToggleOrientation,
                 onWidthTextChange = onWidthTextChange,
@@ -75,7 +73,7 @@ fun HtmlPreviewerScreen(
                 onToggleToolbarExpanded = onToggleToolbarExpanded,
                 onRefresh = onRefresh,
                 onMetricsChanged = onMetricsChanged,
-                onLoadSample = { onLoadSample(sampleLoadedMsg) },
+                onLoadSample = onLoadSample,
                 modifier = modifier
             )
         }
@@ -89,11 +87,10 @@ fun HtmlPreviewerScreen(
                 CodeEditorView(
                     state = state,
                     onHtmlChange = onHtmlChange,
-                    onPaste = onPaste,
+                    onPasteClipboard = onPasteClipboard,
                     onClear = onClear,
                     onLoadSample = onLoadSample,
-                    onImportFile = onImportFile,
-                    onFileError = onFileError,
+                    onImportUri = onImportUri,
                     modifier = Modifier
                         .weight(0.45f)
                         .fillMaxHeight()
@@ -104,6 +101,7 @@ fun HtmlPreviewerScreen(
                 PreviewPane(
                     state = state,
                     isDarkTheme = isDarkTheme,
+                    isSplitMode = true,
                     onSelectPreset = onSelectPreset,
                     onToggleOrientation = onToggleOrientation,
                     onWidthTextChange = onWidthTextChange,
@@ -115,7 +113,7 @@ fun HtmlPreviewerScreen(
                     onToggleToolbarExpanded = onToggleToolbarExpanded,
                     onRefresh = onRefresh,
                     onMetricsChanged = onMetricsChanged,
-                    onLoadSample = { onLoadSample(sampleLoadedMsg) },
+                    onLoadSample = onLoadSample,
                     modifier = Modifier
                         .weight(0.55f)
                         .fillMaxHeight()
@@ -129,6 +127,7 @@ fun HtmlPreviewerScreen(
 private fun PreviewPane(
     state: HtmlPreviewerUiState,
     isDarkTheme: Boolean,
+    isSplitMode: Boolean,
     onSelectPreset: (DevicePreset) -> Unit,
     onToggleOrientation: () -> Unit,
     onWidthTextChange: (String) -> Unit,
@@ -161,6 +160,7 @@ private fun PreviewPane(
         ScaledPreviewStage(
             state = state,
             isDarkTheme = isDarkTheme,
+            isSplitMode = isSplitMode,
             onMetricsChanged = onMetricsChanged,
             onLoadSample = onLoadSample,
             modifier = Modifier

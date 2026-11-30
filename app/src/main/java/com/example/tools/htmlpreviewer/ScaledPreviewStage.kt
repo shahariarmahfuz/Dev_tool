@@ -5,7 +5,6 @@ import android.content.Context
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
-import android.util.Base64
 import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
@@ -54,20 +53,24 @@ import androidx.compose.ui.viewinterop.AndroidView
 import com.example.R
 import com.example.ui.theme.DevKitMonoText
 import com.example.ui.theme.DevKitTheme
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
 
 /**
- * Isolated Scaled Iframe Preview Stage.
- *
- * Hosts the user's HTML inside an isolated <iframe> via `srcdoc` sized to exact target CSS pixel
- * dimensions (e.g. 1440px x 900px) so media queries, flexbox/grid layouts, and vw/vh units behave
- * identically to a real browser. Applies `transform: scale(...)` with `transform-origin: top left`
- * in Fit mode, and 1:1 pannable viewport scrolling in 100% mode.
+ * Isolated Scaled Iframe Preview Stage engineered for large HTML documents:
+ * - Lazy rendering: only composed and loaded when Preview or Split mode is active.
+ * - Pre-processes HTML (protocol-relative URL normalization & referrer meta injection) and builds
+ *   the stage document strictly on [Dispatchers.Default].
+ * - Loads directly via `loadDataWithBaseURL("https://localhost/", ...)` so large HTML documents
+ *   and `#`/`%` characters never hit JS IPC string limits or URL-encoding corruption.
+ * - Uses tiny ~60-byte `window.updateViewport(...)` calls for zero-reload 60fps breakpoint resizing.
  */
 @Composable
 fun ScaledPreviewStage(
     state: HtmlPreviewerUiState,
     isDarkTheme: Boolean,
+    isSplitMode: Boolean,
     onMetricsChanged: (width: Int, height: Int, scalePercent: Int) -> Unit,
     onLoadSample: () -> Unit,
     modifier: Modifier = Modifier
@@ -100,8 +103,8 @@ fun ScaledPreviewStage(
 
     var webViewRef by remember { mutableStateOf<StageWebView?>(null) }
     var stageReady by remember { mutableStateOf(false) }
-    var lastAppliedHtml by remember { mutableStateOf<String?>(null) }
-    var lastAppliedRefreshToken by remember { mutableIntStateOf(-1) }
+    var lastLoadedHtml by remember { mutableStateOf<String?>(null) }
+    var lastLoadedRefreshToken by remember { mutableIntStateOf(-1) }
 
     // Allow manual refresh button to recover if renderer paused after repeated crashes
     LaunchedEffect(state.refreshToken) {
@@ -109,7 +112,7 @@ fun ScaledPreviewStage(
             crashCount = 0
             useSoftwareLayer = true
             stageReady = false
-            lastAppliedHtml = null
+            lastLoadedHtml = null
             webViewGeneration++
         }
     }
@@ -120,7 +123,7 @@ fun ScaledPreviewStage(
                 crashCount = 0
                 useSoftwareLayer = true
                 stageReady = false
-                lastAppliedHtml = null
+                lastLoadedHtml = null
                 webViewGeneration++
             },
             modifier = modifier
@@ -128,7 +131,59 @@ fun ScaledPreviewStage(
         return
     }
 
-    // Synchronize viewport size, zoom mode, and stage theme smoothly without reloading srcdoc
+    // Load HTML via loadDataWithBaseURL("https://localhost/", ...) after Dispatchers.Default pre-processing
+    LaunchedEffect(webViewGeneration, webViewRef, state.htmlCode, state.refreshToken) {
+        val wv = webViewRef ?: return@LaunchedEffect
+        if (wv.isSafelyDestroyed) return@LaunchedEffect
+
+        val isExplicitRefresh = state.refreshToken != lastLoadedRefreshToken && lastLoadedRefreshToken != -1
+        val isContentChanged = state.htmlCode != lastLoadedHtml
+
+        if (!isExplicitRefresh && !isContentChanged) return@LaunchedEffect
+
+        // Debounce live typing in Split mode so rapid edits never thrash WebView reloads
+        if (isSplitMode && !isExplicitRefresh && lastLoadedHtml != null) {
+            delay(500)
+        }
+        if (wv.isSafelyDestroyed) return@LaunchedEffect
+
+        val snapshotIsNative = state.isNative
+        val snapshotW = state.viewportWidth
+        val snapshotH = state.viewportHeight
+        val snapshotZoomActual = state.zoomMode == ZoomMode.ACTUAL_100
+        val snapshotDark = isDarkTheme
+        val rawHtml = state.htmlCode
+
+        // Non-destructive HTML normalization + stage embedding off the Main Thread
+        val stageDocument = withContext(Dispatchers.Default) {
+            val processedHtml = HtmlPreviewNormalizer.normalizeForPreview(rawHtml)
+            buildStageHostHtml(
+                processedUserHtml = processedHtml,
+                initialDark = snapshotDark,
+                initialIsNative = snapshotIsNative,
+                initialWidth = snapshotW,
+                initialHeight = snapshotH,
+                initialZoomActual = snapshotZoomActual
+            )
+        }
+
+        if (wv.isSafelyDestroyed) return@LaunchedEffect
+        stageReady = false
+        lastLoadedHtml = rawHtml
+        lastLoadedRefreshToken = state.refreshToken
+
+        runCatching {
+            wv.loadDataWithBaseURL(
+                PREVIEW_BASE_URL,
+                stageDocument,
+                "text/html",
+                "UTF-8",
+                null
+            )
+        }
+    }
+
+    // Synchronize viewport size, zoom mode, and stage theme smoothly at 60fps without reloading HTML
     LaunchedEffect(
         webViewGeneration,
         stageReady,
@@ -146,36 +201,6 @@ fun ScaledPreviewStage(
         runCatching { wv.evaluateJavascript(js, null) }
     }
 
-    // Synchronize normalized HTML content & explicit Refresh requests cleanly via UTF-8 Base64
-    LaunchedEffect(webViewGeneration, stageReady, state.htmlCode, state.refreshToken) {
-        val wv = webViewRef ?: return@LaunchedEffect
-        if (!stageReady || wv.isSafelyDestroyed) return@LaunchedEffect
-
-        val forceReload = state.refreshToken != lastAppliedRefreshToken && lastAppliedRefreshToken != -1
-        if (!forceReload && lastAppliedHtml != null && state.htmlCode != lastAppliedHtml) {
-            delay(180)
-        }
-        if (wv.isSafelyDestroyed) return@LaunchedEffect
-
-        val normalizedHtml = HtmlPreviewNormalizer.normalizeForPreview(state.htmlCode)
-        val encoded = Base64.encodeToString(normalizedHtml.toByteArray(Charsets.UTF_8), Base64.NO_WRAP)
-        runCatching {
-            if (forceReload) {
-                wv.evaluateJavascript(
-                    "if (typeof window.forceRefresh === 'function') { window.forceRefresh('$encoded'); }",
-                    null
-                )
-            } else if (state.htmlCode != lastAppliedHtml) {
-                wv.evaluateJavascript(
-                    "if (typeof window.setHtmlContent === 'function') { window.setHtmlContent('$encoded'); }",
-                    null
-                )
-            }
-        }
-        lastAppliedHtml = state.htmlCode
-        lastAppliedRefreshToken = state.refreshToken
-    }
-
     Box(
         modifier = modifier
             .fillMaxSize()
@@ -190,10 +215,6 @@ fun ScaledPreviewStage(
                     createStageWebView(
                         context = ctx,
                         initialDark = isDarkTheme,
-                        initialIsNative = state.isNative,
-                        initialWidth = state.viewportWidth,
-                        initialHeight = state.viewportHeight,
-                        initialZoomActual = state.zoomMode == ZoomMode.ACTUAL_100,
                         useSoftwareLayer = useSoftwareLayer,
                         onReady = { stageReady = true },
                         onMetrics = { w, h, pct -> latestMetricsCallback(w, h, pct) },
@@ -202,7 +223,7 @@ fun ScaledPreviewStage(
                                 webViewRef = null
                             }
                             stageReady = false
-                            lastAppliedHtml = null
+                            lastLoadedHtml = null
                             useSoftwareLayer = true
                             crashCount += 1
                             if (crashCount < MAX_AUTO_RECOVERIES) {
@@ -218,6 +239,7 @@ fun ScaledPreviewStage(
                         webViewRef = null
                     }
                     stageReady = false
+                    lastLoadedHtml = null
                     view.destroySafely()
                 }
             )
@@ -249,6 +271,7 @@ fun ScaledPreviewStage(
     }
 }
 
+private const val PREVIEW_BASE_URL = "https://localhost/"
 private const val MAX_AUTO_RECOVERIES = 2
 
 private class StageWebView(context: Context) : WebView(context) {
@@ -271,6 +294,7 @@ private class StageWebView(context: Context) : WebView(context) {
             webViewClient = WebViewClient()
             removeJavascriptInterface("AndroidStageBridge")
             (parent as? ViewGroup)?.removeView(this)
+            clearHistory()
             removeAllViews()
             destroy()
         }
@@ -411,10 +435,6 @@ private fun RendererRecoveryPlaceholder(
 private fun createStageWebView(
     context: Context,
     initialDark: Boolean,
-    initialIsNative: Boolean,
-    initialWidth: Int,
-    initialHeight: Int,
-    initialZoomActual: Boolean,
     useSoftwareLayer: Boolean,
     onReady: () -> Unit,
     onMetrics: (Int, Int, Int) -> Unit,
@@ -482,36 +502,21 @@ private fun createStageWebView(
         }
 
         override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean {
-            // Only keep top-level stage anchored to our local host; allow iframe resources freely
+            // Keep top-level stage anchored to our synthetic localhost origin; allow iframe resources freely
             if (request?.isForMainFrame != true) return false
             val url = request.url?.toString() ?: return false
-            return !(url.startsWith("https://devkit.local") || url.startsWith("about:"))
+            return !(url.startsWith("https://localhost") || url.startsWith("about:"))
         }
 
         override fun onRenderProcessGone(
             view: WebView?,
             detail: RenderProcessGoneDetail?
         ): Boolean {
-            // Handle renderer crashes gracefully instead of letting Chromium terminate the app
             webView.destroySafely()
             mainHandler.post { onRendererCrash(webView) }
             return true
         }
     }
-
-    webView.loadDataWithBaseURL(
-        "https://devkit.local/",
-        buildStageHostHtml(
-            initialDark = initialDark,
-            initialIsNative = initialIsNative,
-            initialWidth = initialWidth,
-            initialHeight = initialHeight,
-            initialZoomActual = initialZoomActual
-        ),
-        "text/html",
-        "UTF-8",
-        null
-    )
 
     return webView
 }
@@ -539,7 +544,15 @@ private fun isRunningOnEmulator(): Boolean {
         hardware.contains("cutf")
 }
 
+private val CLOSING_SCRIPT_TAG_REGEX = Regex("</script", RegexOption.IGNORE_CASE)
+
+/**
+ * Safely embeds arbitrarily large normalized HTML inside a `<script type="text/plain">` payload
+ * block so WebView loads the entire document via `loadDataWithBaseURL("https://localhost/", ...)`
+ * without Base64 expansion, JS IPC size limits, or `%`/`#` truncation.
+ */
 private fun buildStageHostHtml(
+    processedUserHtml: String,
     initialDark: Boolean,
     initialIsNative: Boolean,
     initialWidth: Int,
@@ -547,7 +560,11 @@ private fun buildStageHostHtml(
     initialZoomActual: Boolean
 ): String {
     val initialThemeAttr = if (initialDark) "dark" else "light"
-    return """
+    val safePayload = CLOSING_SCRIPT_TAG_REGEX.replace(processedUserHtml, "<\\/script")
+
+    return buildString(safePayload.length + 3400) {
+        append(
+            """
 <!DOCTYPE html>
 <html lang="en" data-theme="$initialThemeAttr">
 <head>
@@ -643,11 +660,19 @@ private fun buildStageHostHtml(
     </div>
   </div>
 
+  <script id="devkit-payload" type="text/plain">
+            """.trimIndent()
+        )
+        append(safePayload)
+        append(
+            """
+</script>
   <script>
     (function () {
       var stageEl = document.getElementById('stage');
       var shellEl = document.getElementById('frame-shell');
       var frameEl = document.getElementById('preview-frame');
+      var payloadEl = document.getElementById('devkit-payload');
       var rafId = 0;
 
       var state = {
@@ -657,15 +682,6 @@ private fun buildStageHostHtml(
         zoomActual: ${if (initialZoomActual) "true" else "false"},
         isDark: ${if (initialDark) "true" else "false"}
       };
-
-      function decodeBase64Utf8(b64) {
-        var bin = atob(b64);
-        var bytes = new Uint8Array(bin.length);
-        for (var i = 0; i < bin.length; i++) {
-          bytes[i] = bin.charCodeAt(i);
-        }
-        return new TextDecoder('utf-8').decode(bytes);
-      }
 
       function reportMetrics(w, h, scalePct) {
         if (window.AndroidStageBridge && typeof window.AndroidStageBridge.onViewportMetrics === 'function') {
@@ -724,19 +740,6 @@ private fun buildStageHostHtml(
         });
       }
 
-      window.setHtmlContent = function (b64) {
-        var html = decodeBase64Utf8(b64);
-        frameEl.srcdoc = html;
-      };
-
-      window.forceRefresh = function (b64) {
-        var html = decodeBase64Utf8(b64);
-        frameEl.srcdoc = '<!DOCTYPE html><html><body></body></html>';
-        requestAnimationFrame(function () {
-          frameEl.srcdoc = html;
-        });
-      };
-
       window.updateViewport = function (isNative, width, height, zoomActual, isDark) {
         state.isNative = !!isNative;
         state.width = Math.max(240, Number(width) || 390);
@@ -756,9 +759,17 @@ private fun buildStageHostHtml(
       }
 
       applyLayout();
+
+      if (payloadEl) {
+        var html = payloadEl.textContent.replace(/<\\\/script/gi, '</script');
+        payloadEl.textContent = '';
+        frameEl.srcdoc = html;
+      }
     })();
   </script>
 </body>
 </html>
-    """.trimIndent()
+            """.trimIndent()
+        )
+    }
 }

@@ -63,43 +63,42 @@ val DarkSyntaxColors = SyntaxColorScheme(
 )
 
 /**
- * Memoized VisualTransformation that renders syntax-highlighted HTML, embedded <style> CSS,
- * and embedded <script> JavaScript without modifying the underlying plain text buffer.
+ * Zero-work VisualTransformation used by Compose BasicTextField on the Main Thread.
+ *
+ * Syntax highlighting is computed strictly off the Main Thread (Dispatchers.Default) with a
+ * debounce and handed in as [precomputed]. If the user is mid-keystroke or in Fast Mode
+ * (`precomputed == null` or text length changed), this immediately returns the plain text in O(1)
+ * with zero blocking work.
  */
-class SyntaxHighlightVisualTransformation(
-    private val isDarkTheme: Boolean
+class PrecomputedHighlightVisualTransformation(
+    private val precomputed: AnnotatedString?
 ) : VisualTransformation {
 
-    private var cachedText: String? = null
-    private var cachedAnnotated: AnnotatedString? = null
-
     override fun filter(text: AnnotatedString): TransformedText {
-        val raw = text.text
-        val highlighted = if (raw == cachedText && cachedAnnotated != null) {
-            cachedAnnotated!!
+        val cached = precomputed
+        val result = if (cached != null && cached.text == text.text) {
+            cached
         } else {
-            val colors = if (isDarkTheme) DarkSyntaxColors else LightSyntaxColors
-            HtmlCssJsHighlighter.highlight(raw, colors).also {
-                cachedText = raw
-                cachedAnnotated = it
-            }
+            text
         }
-        return TransformedText(highlighted, OffsetMapping.Identity)
+        return TransformedText(result, OffsetMapping.Identity)
     }
 
     override fun equals(other: Any?): Boolean {
         if (this === other) return true
-        return other is SyntaxHighlightVisualTransformation && other.isDarkTheme == isDarkTheme
+        return other is PrecomputedHighlightVisualTransformation && other.precomputed === precomputed
     }
 
-    override fun hashCode(): Int = isDarkTheme.hashCode()
+    override fun hashCode(): Int = System.identityHashCode(precomputed)
 }
 
 /**
  * Fast, single-pass O(N) HTML + embedded CSS + embedded JS syntax highlighter.
- * Produces zero string copies by constructing AnnotatedString directly from SpanStyle ranges.
+ * Designed to execute on Dispatchers.Default with zero backtracking regexes and zero string copies.
  */
 object HtmlCssJsHighlighter {
+
+    const val FAST_MODE_CHAR_THRESHOLD = 40_000
 
     private val JS_KEYWORDS = hashSetOf(
         "async", "await", "break", "case", "catch", "class", "const", "continue",

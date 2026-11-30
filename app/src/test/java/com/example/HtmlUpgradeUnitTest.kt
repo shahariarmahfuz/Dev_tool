@@ -21,7 +21,7 @@ class HtmlUpgradeUnitTest {
               <link href="//fonts.googleapis.com/css2?family=Inter" rel="stylesheet" />
               <style>
                 @import "//cdn.example.com/reset.css";
-                .hero { background-image: url(//images.unsplash.com/photo-1); }
+                .hero { background-image: url(//images.unsplash.com/photo-1); width: 100%; color: #111111; }
               </style>
             </head>
             <body>
@@ -37,6 +37,7 @@ class HtmlUpgradeUnitTest {
         assertTrue(result.contains("""url(https://images.unsplash.com/photo-1)"""))
         assertTrue(result.contains("""@import "https://cdn.example.com/reset.css";"""))
         assertTrue(result.contains("""<meta name="referrer" content="no-referrer">"""))
+        assertTrue(result.contains("width: 100%; color: #111111;"))
     }
 
     @Test
@@ -73,25 +74,23 @@ class HtmlUpgradeUnitTest {
     }
 
     @Test
-    fun highlighterHandles600PlusLinesQuickly() {
-        val bigHtml = buildString {
+    fun normalizerAndFastModeThresholdHandle10000LinesSafely() {
+        val hugeHtml = buildString(500_000) {
             appendLine("<!DOCTYPE html><html><head><style>")
-            repeat(200) { idx ->
-                appendLine(".card-$idx { padding: ${idx}px; color: #111111; }")
+            repeat(2000) { idx ->
+                appendLine(".row-$idx { width: 100%; color: #111111; }")
             }
             appendLine("</style></head><body>")
-            repeat(300) { idx ->
-                appendLine("""<div class="card-$idx" data-id="$idx">Item $idx</div>""")
+            repeat(8000) { idx ->
+                appendLine("""<div class="row-$idx"><img src="//cdn.example.com/$idx.png" /></div>""")
             }
-            appendLine("<script>")
-            repeat(120) { idx ->
-                appendLine("const item$idx = document.getElementById('el-$idx'); // line $idx")
-            }
-            appendLine("</script></body></html>")
+            appendLine("</body></html>")
         }
 
-        val highlighted = HtmlCssJsHighlighter.highlight(bigHtml, DarkSyntaxColors)
-        assertEquals(bigHtml, highlighted.text)
-        assertTrue(highlighted.spanStyles.size > 1000)
+        assertTrue(hugeHtml.length > HtmlCssJsHighlighter.FAST_MODE_CHAR_THRESHOLD)
+        val normalized = HtmlPreviewNormalizer.normalizeForPreview(hugeHtml)
+        assertTrue(normalized.contains("""<meta name="referrer" content="no-referrer">"""))
+        assertTrue(normalized.contains("""https://cdn.example.com/7999.png"""))
+        assertFalse(normalized.contains("""src="//cdn.example.com/"""))
     }
 }

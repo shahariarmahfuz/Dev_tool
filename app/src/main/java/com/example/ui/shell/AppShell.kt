@@ -2,17 +2,25 @@ package com.example.ui.shell
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.DrawerValue
 import androidx.compose.material3.ModalNavigationDrawer
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Snackbar
+import androidx.compose.material3.SnackbarDuration
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.rememberDrawerState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
@@ -33,9 +41,21 @@ fun AppShell(
     val palette = DevKitTheme.palette
 
     val drawerState = rememberDrawerState(initialValue = DrawerValue.Closed)
+    val snackbarHostState = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
 
     val activeTool = ToolRegistry.findById(shellState.activeToolId)
+
+    LaunchedEffect(htmlState.snackbarEventId) {
+        val message = htmlState.snackbarMessage
+        if (!message.isNullOrBlank()) {
+            snackbarHostState.showSnackbar(
+                message = message,
+                duration = SnackbarDuration.Short
+            )
+            viewModel.clearSnackbar()
+        }
+    }
 
     BackHandler(enabled = drawerState.isOpen) {
         scope.launch { drawerState.close() }
@@ -64,6 +84,19 @@ fun AppShell(
             Scaffold(
                 containerColor = palette.canvas,
                 contentWindowInsets = WindowInsets.navigationBars,
+                snackbarHost = {
+                    SnackbarHost(hostState = snackbarHostState) { data ->
+                        Snackbar(
+                            snackbarData = data,
+                            shape = RoundedCornerShape(6.dp),
+                            containerColor = palette.activeFill,
+                            contentColor = palette.onActiveFill,
+                            modifier = Modifier
+                                .padding(horizontal = 12.dp, vertical = 8.dp)
+                                .border(1.dp, palette.border, RoundedCornerShape(6.dp))
+                        )
+                    }
+                },
                 topBar = {
                     TopNavBar(
                         toolTitle = activeTool.name,
@@ -84,11 +117,10 @@ fun AppShell(
                             isDarkTheme = shellState.darkMode,
                             supportsSplit = supportsSplit,
                             onHtmlChange = viewModel::updateHtml,
-                            onPaste = viewModel::pasteHtml,
+                            onPasteClipboard = viewModel::pasteFromSystemClipboard,
                             onClear = viewModel::clearHtml,
                             onLoadSample = viewModel::loadSampleHtml,
-                            onImportFile = viewModel::importHtmlFile,
-                            onFileError = viewModel::showStatus,
+                            onImportUri = viewModel::importHtmlUri,
                             onSelectPreset = viewModel::selectPreset,
                             onToggleOrientation = viewModel::toggleOrientation,
                             onWidthTextChange = viewModel::onWidthTextChanged,

@@ -1,8 +1,6 @@
 package com.example.tools.htmlpreviewer
 
-import android.content.Context
 import android.net.Uri
-import android.provider.OpenableColumns
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Canvas
@@ -16,6 +14,7 @@ import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -31,6 +30,7 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.WrapText
+import androidx.compose.material.icons.outlined.Bolt
 import androidx.compose.material.icons.outlined.ContentPaste
 import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.Description
@@ -42,24 +42,21 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.layout.onSizeChanged
-import androidx.compose.ui.platform.LocalClipboardManager
-import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.drawText
 import androidx.compose.ui.text.rememberTextMeasurer
@@ -69,45 +66,29 @@ import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.ui.theme.DevKitMonoText
 import com.example.ui.theme.DevKitTheme
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
 
 @Composable
 fun CodeEditorView(
     state: HtmlPreviewerUiState,
     onHtmlChange: (String) -> Unit,
-    onPaste: (String?, String, String) -> Unit,
-    onClear: (String) -> Unit,
-    onLoadSample: (String) -> Unit,
-    onImportFile: (fileName: String, content: String, status: String) -> Unit,
-    onFileError: (String) -> Unit,
+    onPasteClipboard: () -> Unit,
+    onClear: () -> Unit,
+    onLoadSample: () -> Unit,
+    onImportUri: (Uri) -> Unit,
     modifier: Modifier = Modifier
 ) {
     val palette = DevKitTheme.palette
-    val context = LocalContext.current
-    val clipboard = LocalClipboardManager.current
+    var softWrapEnabled by remember { mutableStateOf(true) }
 
-    val pastedMsg = stringResource(R.string.status_pasted)
-    val clipboardEmptyMsg = stringResource(R.string.status_clipboard_empty)
-    val clearedMsg = stringResource(R.string.status_cleared)
-    val sampleLoadedMsg = stringResource(R.string.status_sample_loaded)
-    val fileErrorMsg = stringResource(R.string.status_file_error)
-
-    var softWrapEnabled by rememberSaveable { mutableStateOf(true) }
-
-    // Zero-permission Storage Access Framework file picker for local .html/.htm files
+    // Zero-permission Storage Access Framework file picker (read happens safely on Dispatchers.IO)
     val htmlFileLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument()
     ) { uri: Uri? ->
         if (uri != null) {
-            runCatching {
-                val fileName = resolveDisplayName(context, uri) ?: "document.html"
-                val content = context.contentResolver.openInputStream(uri)?.bufferedReader()?.use {
-                    it.readText()
-                } ?: ""
-                val status = context.getString(R.string.status_file_loaded, fileName)
-                onImportFile(fileName, content, status)
-            }.onFailure {
-                onFileError(fileErrorMsg)
-            }
+            onImportUri(uri)
         }
     }
 
@@ -130,10 +111,7 @@ fun CodeEditorView(
             EditorActionButton(
                 label = stringResource(R.string.action_paste),
                 icon = Icons.Outlined.ContentPaste,
-                onClick = {
-                    val clipText = clipboard.getText()?.text
-                    onPaste(clipText, pastedMsg, clipboardEmptyMsg)
-                },
+                onClick = onPasteClipboard,
                 modifier = Modifier.testTag("editor_paste_button")
             )
 
@@ -149,14 +127,14 @@ fun CodeEditorView(
             EditorActionButton(
                 label = stringResource(R.string.action_sample),
                 icon = Icons.Outlined.Restore,
-                onClick = { onLoadSample(sampleLoadedMsg) },
+                onClick = onLoadSample,
                 modifier = Modifier.testTag("editor_sample_button")
             )
 
             EditorActionButton(
                 label = stringResource(R.string.action_clear),
                 icon = Icons.Outlined.DeleteOutline,
-                onClick = { onClear(clearedMsg) },
+                onClick = onClear,
                 modifier = Modifier.testTag("editor_clear_button")
             )
 
@@ -171,7 +149,7 @@ fun CodeEditorView(
 
         HorizontalDivider(thickness = 1.dp, color = palette.border)
 
-        // Subtle metadata & auto-save indicator strip
+        // Subtle metadata, Fast Mode pill, & auto-save indicator strip
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -210,16 +188,47 @@ fun CodeEditorView(
                         )
                     }
                 }
+
                 Text(
                     text = "${state.lineCount} ln · ${state.charCount} ch",
                     style = DevKitMonoText.badge,
                     color = palette.inkMuted,
                     modifier = Modifier.testTag("editor_metrics_text")
                 )
+
+                if (state.isFastMode) {
+                    Row(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(4.dp))
+                            .background(palette.panel)
+                            .border(1.dp, palette.borderStrong, RoundedCornerShape(4.dp))
+                            .padding(horizontal = 6.dp, vertical = 2.dp)
+                            .testTag("editor_fast_mode_badge"),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(3.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.Bolt,
+                            contentDescription = null,
+                            tint = palette.inkPrimary,
+                            modifier = Modifier.size(11.dp)
+                        )
+                        Text(
+                            text = stringResource(R.string.badge_fast_mode),
+                            style = DevKitMonoText.micro,
+                            color = palette.inkPrimary
+                        )
+                    }
+                }
             }
 
+            val statusLabel = when {
+                state.statusMessage != null -> state.statusMessage
+                state.isSavingDraft -> stringResource(R.string.status_saving)
+                else -> stringResource(R.string.status_autosaved)
+            }
             Text(
-                text = state.statusMessage ?: stringResource(R.string.status_autosaved),
+                text = statusLabel,
                 style = DevKitMonoText.badge,
                 color = if (state.statusMessage != null) palette.inkPrimary else palette.inkSubtle,
                 maxLines = 1,
@@ -230,9 +239,10 @@ fun CodeEditorView(
 
         HorizontalDivider(thickness = 1.dp, color = palette.border)
 
-        // Syntax-highlighted HTML/CSS/JS editor with compact line-number gutter
+        // Non-blocking syntax-highlighted HTML/CSS/JS editor with O(log N) viewport-only line gutter
         SyntaxHighlightedCodeSurface(
             code = state.htmlCode,
+            isFastMode = state.isFastMode,
             softWrap = softWrapEnabled,
             isDarkTheme = palette.isDark,
             onCodeChange = onHtmlChange,
@@ -246,134 +256,156 @@ fun CodeEditorView(
 @Composable
 private fun SyntaxHighlightedCodeSurface(
     code: String,
+    isFastMode: Boolean,
     softWrap: Boolean,
     isDarkTheme: Boolean,
     onCodeChange: (String) -> Unit,
     modifier: Modifier = Modifier
 ) {
     val palette = DevKitTheme.palette
-    val density = LocalDensity.current
     val verticalScroll = rememberScrollState()
     val horizontalScroll = rememberScrollState()
-    val syntaxTransformation = remember(isDarkTheme) {
-        SyntaxHighlightVisualTransformation(isDarkTheme = isDarkTheme)
+
+    // Async non-blocking syntax highlighting on Dispatchers.Default (~150ms debounce)
+    var highlightedAnnotated by remember { mutableStateOf<AnnotatedString?>(null) }
+    var lastHighlightedTheme by remember { mutableStateOf(isDarkTheme) }
+
+    LaunchedEffect(code, isDarkTheme, isFastMode) {
+        if (isFastMode || code.isEmpty()) {
+            highlightedAnnotated = null
+            lastHighlightedTheme = isDarkTheme
+            return@LaunchedEffect
+        }
+        val themeChanged = lastHighlightedTheme != isDarkTheme
+        if (!themeChanged && highlightedAnnotated != null) {
+            delay(150)
+        }
+        val colors = if (isDarkTheme) DarkSyntaxColors else LightSyntaxColors
+        val computed = withContext(Dispatchers.Default) {
+            HtmlCssJsHighlighter.highlight(code, colors)
+        }
+        highlightedAnnotated = computed
+        lastHighlightedTheme = isDarkTheme
     }
 
-    val lineStartOffsets = remember(code) { computeLineStartOffsets(code) }
+    // Async line-start offsets on Dispatchers.Default so large pastes never scan on Main Thread
+    var lineStartOffsets by remember { mutableStateOf(intArrayOf(0)) }
+    LaunchedEffect(code) {
+        val offsets = withContext(Dispatchers.Default) {
+            computeLineStartOffsets(code)
+        }
+        lineStartOffsets = offsets
+    }
+
+    val visualTransformation = remember(highlightedAnnotated, isFastMode) {
+        if (isFastMode) {
+            androidx.compose.ui.text.input.VisualTransformation.None
+        } else {
+            PrecomputedHighlightVisualTransformation(highlightedAnnotated)
+        }
+    }
+
     var textLayoutResult by remember { mutableStateOf<TextLayoutResult?>(null) }
-    var viewportHeightPx by remember { mutableIntStateOf(0) }
 
     val verticalPad = 14.dp
     val gutterWidth: Dp = when {
+        lineStartOffsets.size >= 10000 -> 52.dp
         lineStartOffsets.size >= 1000 -> 46.dp
         lineStartOffsets.size >= 100 -> 38.dp
         else -> 32.dp
     }
 
-    val contentHeightDp = with(density) {
-        val measuredTextHeight = textLayoutResult?.size?.height ?: 0
-        val minViewportHeight = viewportHeightPx
-        maxOf(measuredTextHeight + (verticalPad * 2).roundToPx(), minViewportHeight).toDp()
-    }
-
-    Box(
+    Row(
         modifier = modifier
+            .fillMaxSize()
             .background(palette.canvas)
-            .onSizeChanged { viewportHeightPx = it.height }
     ) {
-        Row(
+        // Viewport-height-only Canvas gutter (never grows to document height) using O(log N) binary search
+        ViewportLineNumberGutter(
+            lineStartOffsets = lineStartOffsets,
+            textLength = code.length,
+            textLayoutResult = textLayoutResult,
+            scrollOffsetProvider = { verticalScroll.value },
+            topPadding = verticalPad,
+            gutterWidth = gutterWidth
+        )
+
+        // Main code editing surface (soft-wrapped or horizontally scrollable)
+        BoxWithConstraints(
             modifier = Modifier
-                .fillMaxSize()
+                .weight(1f)
+                .fillMaxHeight()
                 .verticalScroll(verticalScroll)
         ) {
-            // Compact left line-number gutter aligned to TextLayoutResult visual rows
-            LineNumberGutter(
-                lineStartOffsets = lineStartOffsets,
-                textLength = code.length,
-                textLayoutResult = textLayoutResult,
-                scrollOffsetPx = verticalScroll.value,
-                viewportHeightPx = viewportHeightPx,
-                topPadding = verticalPad,
-                gutterWidth = gutterWidth,
-                totalHeight = contentHeightDp
-            )
+            val minFieldWidth = maxWidth
+            val minFieldHeight = maxHeight
+            val editorContainerModifier = if (softWrap) {
+                Modifier.fillMaxWidth()
+            } else {
+                Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(horizontalScroll)
+            }
 
-            // Main code editing surface (soft-wrapped or horizontally scrollable)
-            BoxWithConstraints(
-                modifier = Modifier
-                    .weight(1f)
-                    .heightIn(min = contentHeightDp)
+            Box(
+                modifier = editorContainerModifier.padding(
+                    horizontal = 12.dp,
+                    vertical = verticalPad
+                )
             ) {
-                val minFieldWidth = maxWidth
-                val editorContainerModifier = if (softWrap) {
-                    Modifier.fillMaxWidth()
-                } else {
+                val fieldModifier = if (softWrap) {
                     Modifier
                         .fillMaxWidth()
-                        .horizontalScroll(horizontalScroll)
+                        .heightIn(min = (minFieldHeight - verticalPad * 2).coerceAtLeast(320.dp))
+                } else {
+                    Modifier
+                        .widthIn(min = (minFieldWidth - 24.dp).coerceAtLeast(200.dp))
+                        .heightIn(min = (minFieldHeight - verticalPad * 2).coerceAtLeast(320.dp))
                 }
 
-                Box(
-                    modifier = editorContainerModifier.padding(
-                        horizontal = 12.dp,
-                        vertical = verticalPad
-                    )
-                ) {
-                    val fieldModifier = if (softWrap) {
-                        Modifier
-                            .fillMaxWidth()
-                            .heightIn(min = 360.dp)
-                    } else {
-                        Modifier
-                            .widthIn(min = (minFieldWidth - 24.dp).coerceAtLeast(200.dp))
-                            .heightIn(min = 360.dp)
-                    }
-
-                    BasicTextField(
-                        value = code,
-                        onValueChange = onCodeChange,
-                        textStyle = DevKitMonoText.code.copy(color = palette.inkPrimary),
-                        cursorBrush = SolidColor(palette.inkPrimary),
-                        visualTransformation = syntaxTransformation,
-                        onTextLayout = { result -> textLayoutResult = result },
-                        modifier = fieldModifier.testTag("html_code_input"),
-                        decorationBox = { innerTextField ->
-                            if (code.isEmpty()) {
-                                Text(
-                                    text = stringResource(R.string.editor_placeholder),
-                                    style = DevKitMonoText.code,
-                                    color = palette.inkSubtle
-                                )
-                            }
-                            innerTextField()
+                BasicTextField(
+                    value = code,
+                    onValueChange = onCodeChange,
+                    textStyle = DevKitMonoText.code.copy(color = palette.inkPrimary),
+                    cursorBrush = SolidColor(palette.inkPrimary),
+                    visualTransformation = visualTransformation,
+                    onTextLayout = { result -> textLayoutResult = result },
+                    modifier = fieldModifier.testTag("html_code_input"),
+                    decorationBox = { innerTextField ->
+                        if (code.isEmpty()) {
+                            Text(
+                                text = stringResource(R.string.editor_placeholder),
+                                style = DevKitMonoText.code,
+                                color = palette.inkSubtle
+                            )
                         }
-                    )
-                }
+                        innerTextField()
+                    }
+                )
             }
         }
     }
 }
 
 @Composable
-private fun LineNumberGutter(
+private fun ViewportLineNumberGutter(
     lineStartOffsets: IntArray,
     textLength: Int,
     textLayoutResult: TextLayoutResult?,
-    scrollOffsetPx: Int,
-    viewportHeightPx: Int,
+    scrollOffsetProvider: () -> Int,
     topPadding: Dp,
-    gutterWidth: Dp,
-    totalHeight: Dp
+    gutterWidth: Dp
 ) {
     val palette = DevKitTheme.palette
-    val textMeasurer = rememberTextMeasurer(cacheSize = 64)
+    val textMeasurer = rememberTextMeasurer(cacheSize = 96)
     val lineNumStyle = DevKitMonoText.lineNumber.copy(color = palette.inkSubtle)
 
     Canvas(
         modifier = Modifier
             .width(gutterWidth)
-            .height(totalHeight.coerceAtLeast(360.dp))
+            .fillMaxHeight()
             .background(palette.panel)
+            .clipToBounds()
             .testTag("editor_line_gutter")
     ) {
         val topPadPx = topPadding.toPx()
@@ -398,31 +430,60 @@ private fun LineNumberGutter(
             return@Canvas
         }
 
-        // Cull off-screen lines so 500–2000+ lines render smoothly at 60fps
-        val visibleTop = (scrollOffsetPx - 120).coerceAtLeast(0).toFloat()
-        val visibleBottom = if (viewportHeightPx > 0) {
-            (scrollOffsetPx + viewportHeightPx + 120).toFloat()
-        } else {
-            size.height
-        }
-
+        val scrollY = scrollOffsetProvider().toFloat()
+        val viewportBottom = size.height + 40f
         val safeMaxOffset = textLength.coerceAtLeast(0)
-        for (lineIdx in lineStartOffsets.indices) {
+
+        // Binary search the first logical line whose visual yTop >= scrollY - 60px (O(log N))
+        val firstVisibleIndex = findFirstVisibleLineIndex(
+            lineStartOffsets = lineStartOffsets,
+            safeMaxOffset = safeMaxOffset,
+            layout = layout,
+            topPadPx = topPadPx,
+            targetY = (scrollY - 60f).coerceAtLeast(0f)
+        )
+
+        for (lineIdx in firstVisibleIndex until lineStartOffsets.size) {
             val charOffset = lineStartOffsets[lineIdx].coerceIn(0, safeMaxOffset)
             val visualLine = layout.getLineForOffset(charOffset)
-            val yTop = layout.getLineTop(visualLine) + topPadPx
+            val yOnScreen = layout.getLineTop(visualLine) + topPadPx - scrollY
 
-            if (yTop < visibleTop) continue
-            if (yTop > visibleBottom) break
+            if (yOnScreen > viewportBottom) break
+            if (yOnScreen < -40f) continue
 
             val measured = textMeasurer.measure((lineIdx + 1).toString(), lineNumStyle)
             val x = (size.width - rightPadPx - measured.size.width).coerceAtLeast(2f)
             drawText(
                 textLayoutResult = measured,
-                topLeft = Offset(x, yTop)
+                topLeft = Offset(x, yOnScreen)
             )
         }
     }
+}
+
+private fun findFirstVisibleLineIndex(
+    lineStartOffsets: IntArray,
+    safeMaxOffset: Int,
+    layout: TextLayoutResult,
+    topPadPx: Float,
+    targetY: Float
+): Int {
+    var low = 0
+    var high = lineStartOffsets.lastIndex
+    var result = 0
+    while (low <= high) {
+        val mid = (low + high) ushr 1
+        val offset = lineStartOffsets[mid].coerceIn(0, safeMaxOffset)
+        val visualLine = layout.getLineForOffset(offset)
+        val lineY = layout.getLineTop(visualLine) + topPadPx
+        if (lineY < targetY) {
+            result = mid
+            low = mid + 1
+        } else {
+            high = mid - 1
+        }
+    }
+    return result
 }
 
 private fun computeLineStartOffsets(code: String): IntArray {
@@ -486,16 +547,4 @@ private fun EditorActionButton(
             )
         }
     }
-}
-
-private fun resolveDisplayName(context: Context, uri: Uri): String? {
-    return context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)
-        ?.use { cursor ->
-            if (cursor.moveToFirst()) {
-                val index = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
-                if (index >= 0) cursor.getString(index) else null
-            } else {
-                null
-            }
-        }
 }

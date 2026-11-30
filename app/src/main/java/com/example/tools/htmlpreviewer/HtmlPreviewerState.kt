@@ -31,6 +31,11 @@ data class ViewportMetrics(
 
 data class HtmlPreviewerUiState(
     val htmlCode: String = SampleHtml.DEFAULT_RESPONSIVE_PAGE,
+    val lineCount: Int = 0,
+    val charCount: Int = SampleHtml.DEFAULT_RESPONSIVE_PAGE.length,
+    val isFastMode: Boolean = false,
+    val isSavingDraft: Boolean = false,
+    val isLoadingFile: Boolean = false,
     val mode: WorkspaceMode = WorkspaceMode.PREVIEW,
     val preset: DevicePreset = DevicePreset.PHONE,
     val viewportWidth: Int = 390,
@@ -43,6 +48,8 @@ data class HtmlPreviewerUiState(
     val metrics: ViewportMetrics = ViewportMetrics(390, 844, 100),
     val loadedFileName: String? = null,
     val statusMessage: String? = null,
+    val snackbarEventId: Long = 0L,
+    val snackbarMessage: String? = null,
     val isHydrated: Boolean = false
 ) {
     val isNative: Boolean
@@ -50,12 +57,6 @@ data class HtmlPreviewerUiState(
 
     val isLandscape: Boolean
         get() = viewportWidth > viewportHeight
-
-    val lineCount: Int
-        get() = if (htmlCode.isEmpty()) 0 else htmlCode.count { it == '\n' } + 1
-
-    val charCount: Int
-        get() = htmlCode.length
 
     val sliderWidth: Float
         get() = viewportWidth.coerceIn(SLIDER_MIN_WIDTH, SLIDER_MAX_WIDTH).toFloat()

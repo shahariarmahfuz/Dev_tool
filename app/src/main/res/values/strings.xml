@@ -30,12 +30,17 @@
     <string name="action_wrap">Wrap</string>
     <string name="editor_placeholder">Paste or write HTML, CSS, and JavaScript here…</string>
     <string name="status_autosaved">Auto-saved</string>
+    <string name="status_saving">Saving…</string>
     <string name="status_pasted">Pasted from clipboard</string>
     <string name="status_clipboard_empty">Clipboard is empty</string>
+    <string name="status_clipboard_error">Could not read clipboard</string>
     <string name="status_cleared">Editor cleared</string>
     <string name="status_sample_loaded">Responsive sample loaded</string>
     <string name="status_file_loaded">Loaded %1$s</string>
     <string name="status_file_error">Could not read file</string>
+    <string name="status_file_too_large">File exceeds 8 MB limit</string>
+    <string name="status_loading_file">Loading file…</string>
+    <string name="badge_fast_mode">Fast Mode</string>
 
     <!-- Viewport Control Bar -->
     <string name="preset_native">Native</string>
