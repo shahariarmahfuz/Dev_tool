@@ -23,6 +23,23 @@ jobs:
         with:
           gradle-version: '9.3.1'
 
+      - name: Generate debug.keystore
+        run: |
+          if [ ! -f "debug.keystore" ]; then
+            BLOCK=$(awk '/debugConfig/,/\}/' app/build.gradle.kts)
+            STORE_PASS=$(echo "$BLOCK" | grep -oE 'storePassword[[:space:]]*=[[:space:]]*"[^"]*"' | head -n1 | cut -d'"' -f2)
+            KEY_ALIAS=$(echo "$BLOCK" | grep -oE 'keyAlias[[:space:]]*=[[:space:]]*"[^"]*"' | head -n1 | cut -d'"' -f2)
+            KEY_PASS=$(echo "$BLOCK" | grep -oE 'keyPassword[[:space:]]*=[[:space:]]*"[^"]*"' | head -n1 | cut -d'"' -f2)
+
+            keytool -genkeypair -noprompt \
+              -keystore debug.keystore \
+              -storepass "${STORE_PASS:-android}" \
+              -alias "${KEY_ALIAS:-androiddebugkey}" \
+              -keypass "${KEY_PASS:-android}" \
+              -keyalg RSA -keysize 2048 -validity 10000 \
+              -dname "CN=Android Debug,O=Android,C=US"
+          fi
+
       - name: Build Debug APK
         run: gradle assembleDebug
 
